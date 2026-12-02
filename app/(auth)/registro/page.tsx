@@ -8,6 +8,10 @@
  * activa la ubicación) -> 3 tu perfil (residencia, estatura, ocupación, idiomas, disponibilidad y fotos) ->
  * 4 preferencias (solo "ser descubierta") + verificación de identidad.
  *
+ * Nombre: se pide COMPLETO, tal como aparece en el documento de identidad (todos los nombres y los dos
+ * apellidos; solo se permite un apellido si la persona marca que su documento tiene uno). Al verificar,
+ * ese nombre se compara palabra por palabra con el que lee el documento.
+ *
  * Verificación de identidad: por defecto automática con Didit (escaneo del documento + selfie en vivo).
  * Si falla o la persona lo prefiere, queda la verificación manual (selfie con documento + foto del
  * documento) que revisa un administrador.
@@ -130,6 +134,8 @@ export default function Registro() {
   const [segundoApellido, setSegundoApellido] = useState('');
   const [nombreLibre, setNombreLibre] = useState('');
   const [nombrePorPartes, setNombrePorPartes] = useState(false);
+  // Para quienes su documento solo trae un apellido.
+  const [sinSegundoApellido, setSinSegundoApellido] = useState(false);
   const [fechaNacimiento, setFechaNacimiento] = useState('');
   const [genero, setGenero] = useState('');
   const [buscaClave, setBuscaClave] = useState('');
@@ -216,6 +222,10 @@ export default function Registro() {
     .filter(Boolean)
     .join(' ');
 
+  // Si ya hay segundo apellido escrito, la casilla "solo tengo un apellido" no aplica.
+  const sinSegundoEfectivo = sinSegundoApellido && segundoApellido.trim() === '';
+  const segundoApellidoOk = segundoApellido.trim().length >= 2 || sinSegundoEfectivo;
+
   const colorRol = rol === 'cliente' ? COLOR_CLIENTE : COLOR_PROVEEDOR;
   const paso1Valido = rol !== null && aceptaTerminos;
   const faltanPaso1 = [
@@ -247,6 +257,7 @@ export default function Registro() {
   const paso2Valido =
     primerNombre.trim().length >= 2 &&
     primerApellido.trim().length >= 2 &&
+    segundoApellidoOk &&
     edadValida &&
     genero !== '' &&
     buscaClave !== '' &&
@@ -258,6 +269,7 @@ export default function Registro() {
   const faltanPaso2 = [
     primerNombre.trim().length < 2 && 'primer nombre',
     primerApellido.trim().length < 2 && 'primer apellido',
+    primerApellido.trim().length >= 2 && !segundoApellidoOk && 'segundo apellido (o marca que tu documento solo tiene uno)',
     !edadValida && 'fecha de nacimiento (mayor de 18)',
     genero === '' && 'quién eres',
     buscaClave === '' && 'a quién quieres conocer',
@@ -800,15 +812,17 @@ export default function Registro() {
           {!nombrePorPartes ? (
             <div>
               <Campo
-                label="Nombre completo"
+                label="Nombre completo (como en tu documento)"
                 requerido
                 value={nombreLibre}
                 onChange={aplicarNombreCompleto}
-                placeholder="Ej. María Pérez López"
+                placeholder="Ej. María José Pérez López"
                 autoComplete="name"
               />
               <p className="text-[11px] text-vela-text-faint mt-1.5 leading-relaxed">
-                Escríbelo como aparece en tu documento de identidad. Tu alias en Vela se genera solo, a partir de tus iniciales.
+                Escribe todos tus nombres y tus dos apellidos, igual que en tu documento de identidad. Al verificar tu
+                identidad lo comparamos con el documento, y si no coincide no podremos aprobar tu cuenta. Tu alias en
+                Vela se genera solo, a partir de tus iniciales.
               </p>
               {primerNombre !== '' && primerApellido !== '' && (
                 <p className="text-[11px] text-vela-text-dim mt-1">
@@ -823,9 +837,9 @@ export default function Registro() {
             <div className="flex flex-col gap-3">
               <div className="grid grid-cols-2 gap-3">
                 <Campo label="Primer nombre" requerido value={primerNombre} onChange={(v) => setPrimerNombre(limpiarNombre(v))} placeholder="Ej. María" autoComplete="given-name" />
-                <Campo label="Segundo nombre" value={segundoNombre} onChange={(v) => setSegundoNombre(limpiarNombre(v))} placeholder="Opcional" />
+                <Campo label="Segundo nombre" value={segundoNombre} onChange={(v) => setSegundoNombre(limpiarNombre(v))} placeholder="Si tu documento lo trae" />
                 <Campo label="Primer apellido" requerido value={primerApellido} onChange={(v) => setPrimerApellido(limpiarNombre(v))} placeholder="Ej. Pérez" autoComplete="family-name" />
-                <Campo label="Segundo apellido" value={segundoApellido} onChange={(v) => setSegundoApellido(limpiarNombre(v))} placeholder="Opcional" />
+                <Campo label="Segundo apellido" requerido={!sinSegundoEfectivo} value={segundoApellido} onChange={(v) => setSegundoApellido(limpiarNombre(v))} placeholder="Como en tu documento" />
               </div>
               <button
                 type="button"
@@ -835,6 +849,21 @@ export default function Registro() {
                 Volver a un solo campo
               </button>
             </div>
+          )}
+
+          {primerApellido.trim() !== '' && segundoApellido.trim() === '' && (
+            <label className="flex items-start gap-2.5 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={sinSegundoApellido}
+                onChange={(e) => setSinSegundoApellido(e.target.checked)}
+                className="mt-0.5 w-5 h-5 flex-shrink-0"
+                style={{ accentColor: colorRol }}
+              />
+              <span className="text-xs text-vela-text-dim leading-relaxed">
+                Mi documento solo tiene un apellido
+              </span>
+            </label>
           )}
 
           <Campo label="Fecha de nacimiento" requerido value={fechaNacimiento} onChange={setFechaNacimiento} type="date" max={fechaMaximaNacimiento()} autoComplete="bday" />
@@ -1355,9 +1384,9 @@ export default function Registro() {
             {!modoManual ? (
               <>
                 <div className="rounded-2xl border border-vela-line bg-vela-surface p-4 flex flex-col gap-3">
-                  <PasoVerificacion n={1} titulo="Escanea tu DUI" texto="Con la cámara de tu celular, con buena luz y sin reflejos." />
+                  <PasoVerificacion n={1} titulo="Escanea tu documento de identidad" texto="Con la cámara de tu celular, con buena luz y sin reflejos." />
                   <PasoVerificacion n={2} titulo="Selfie en vivo" texto="Una prueba rápida para confirmar que eres tú y que estás presente." />
-                  <PasoVerificacion n={3} titulo="Resultado al instante" texto="Si todo coincide, tu cuenta se aprueba sola." />
+                  <PasoVerificacion n={3} titulo="Resultado al instante" texto="Si tu nombre completo y tus datos coinciden con el documento, tu cuenta se aprueba sola." />
                 </div>
                 <p className="text-[11px] text-vela-text-faint leading-relaxed">
                   La verificación la procesa Didit, un proveedor especializado. Al continuar sales de Vela unos

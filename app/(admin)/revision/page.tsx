@@ -4,12 +4,29 @@
  * app/admin/revision/page.tsx
  * Cola de verificación de identidad. Solo accesible para es_admin
  * (lo protege app/admin/layout.tsx).
+ *
+ * Muestra el género de la persona, a quién quiere conocer, las fotos guardadas, los datos que Didit leyó del
+ * documento junto a lo que la persona registró, y el estado de Didit con sus motivos.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { calcularEdad } from '@/lib/utils/edad';
 import { IconoCerrar } from '@/components/iconos';
+
+type DiditInfo = {
+  sessionId: string;
+  estado: string;
+  motivos: string[];
+};
+
+type DatosDocumento = {
+  nombre: string;
+  nacimiento: string;
+  numero: string;
+  tipo: string;
+  vence: string;
+};
 
 type Solicitud = {
   perfilId: string;
@@ -20,9 +37,16 @@ type Solicitud = {
   rol: string;
   ciudad: string;
   edad: number | null;
+  nacimientoRegistrado: string;
+  genero: string;
+  buscaGeneros: string[];
   creado: string;
   selfieUrl: string | null;
   documentoUrl: string | null;
+  reversoUrl: string | null;
+  retratoUrl: string | null;
+  datosDoc: DatosDocumento | null;
+  didit: DiditInfo | null;
   sinDocumentos: boolean;
 };
 
@@ -33,6 +57,36 @@ const MOTIVOS_RAPIDOS = [
   'El documento está vencido o incompleto.',
   'No se ve tu rostro con claridad en la selfie.',
 ];
+
+// Estados de Didit en los que la persona todavía no terminó su verificación.
+const DIDIT_EN_CURSO = ['Not Started', 'In Progress', 'Awaiting User'];
+
+function etiquetaGenero(g: string): string {
+  if (g === 'mujer') return 'Mujer';
+  if (g === 'hombre') return 'Hombre';
+  if (g === 'otro') return 'Otro';
+  return '—';
+}
+
+function etiquetaBusca(lista: string[]): string {
+  if (!lista || lista.length === 0) return '—';
+  if (lista.length >= 3) return 'Todos';
+  return lista.map((g) => (g === 'mujer' ? 'Mujeres' : g === 'hombre' ? 'Hombres' : 'Otros')).join(', ');
+}
+
+function etiquetaDidit(estado: string): string {
+  switch (estado) {
+    case 'Approved': return 'Aprobada por Didit';
+    case 'Declined': return 'Rechazada por Didit';
+    case 'In Review': return 'En revisión en Didit';
+    case 'Abandoned': return 'Abandonada';
+    case 'Expired': return 'Expirada';
+    case 'Not Started': return 'Sin iniciar';
+    case 'In Progress': return 'En curso';
+    case 'Awaiting User': return 'Esperando a la persona';
+    default: return estado;
+  }
+}
 
 export default function RevisionAdmin() {
   const router = useRouter();
@@ -48,7 +102,7 @@ export default function RevisionAdmin() {
 
     const { data: perfiles, error: errPerfiles } = await supabase
       .from('perfiles')
-      .select('id, alias, nombre_completo, correo, telefono, rol, ciudad, fecha_nacimiento, creado_en')
+      .select('id, alias, nombre_completo, correo, telefono, rol, ciudad, fecha_nacimiento, genero, busca_generos, creado_en')
       .eq('estado_verificacion', 'pendiente')
       .eq('registro_completo', true)
       .order('creado_en', { ascending: true });
@@ -69,7 +123,9 @@ export default function RevisionAdmin() {
     const ids = lista.map((p: any) => p.id);
     const { data: verifs, error: errVerifs } = await supabase
       .from('verificaciones_identidad')
-      .select('perfil_id, selfie_url, documento_url, creado_en')
+      .select(
+        'perfil_id, selfie_url, documento_url, doc_reverso_url, doc_retrato_url, proveedor, didit_session_id, didit_estado, didit_motivos, doc_nombre, doc_fecha_nacimiento, doc_numero, doc_numero_personal, doc_tipo, doc_vence, creado_en',
+      )
       .in('perfil_id', ids)
       .order('creado_en', { ascending: false });
 
@@ -91,6 +147,29 @@ export default function RevisionAdmin() {
     const resultado: Solicitud[] = await Promise.all(
       lista.map(async (p: any) => {
         const v = ultimaPorPerfil[p.id];
+        const didit: DiditInfo | null = v?.didit_session_id
+          ? {
+              sessionId: v.didit_session_id,
+              estado: v.didit_estado ?? 'Not Started',
+              motivos: v.didit_motivos ?? [],
+            }
+          : null;
+        const hayDatosDoc = !!(v?.doc_nombre || v?.doc_numero || v?.doc_numero_personal || v?.doc_fecha_nacimiento);
+        const datosDoc: DatosDocumento | null = hayDatosDoc
+          ? {
+              nombre: v.doc_nombre ?? '',
+              nacimiento: v.doc_fecha_nacimiento ?? '',
+              numero: v.doc_numero ?? v.doc_numero_personal ?? '',
+              tipo: v.doc_tipo ?? '',
+              vence: v.doc_vence ?? '',
+            }
+          : null;
+        const [selfieUrl, documentoUrl, reversoUrl, retratoUrl] = await Promise.all([
+          firmar(v?.selfie_url ?? null),
+          firmar(v?.documento_url ?? null),
+          firmar(v?.doc_reverso_url ?? null),
+          firmar(v?.doc_retrato_url ?? null),
+        ]);
         return {
           perfilId: p.id,
           alias: p.alias ?? '',
@@ -100,10 +179,17 @@ export default function RevisionAdmin() {
           rol: p.rol ?? '',
           ciudad: p.ciudad ?? '',
           edad: calcularEdad(p.fecha_nacimiento),
+          nacimientoRegistrado: p.fecha_nacimiento ? String(p.fecha_nacimiento).slice(0, 10) : '',
+          genero: p.genero ?? '',
+          buscaGeneros: p.busca_generos ?? [],
           creado: p.creado_en,
-          selfieUrl: await firmar(v?.selfie_url ?? null),
-          documentoUrl: await firmar(v?.documento_url ?? null),
-          sinDocumentos: !v,
+          selfieUrl,
+          documentoUrl,
+          reversoUrl,
+          retratoUrl,
+          datosDoc,
+          didit,
+          sinDocumentos: !v || (!v.selfie_url && !v.documento_url && !v.didit_session_id),
         };
       }),
     );
@@ -192,6 +278,8 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
   const [errorLocal, setErrorLocal] = useState('');
 
   const comentarioValido = comentario.trim().length >= 10;
+  const diditEnCurso = !!s.didit && DIDIT_EN_CURSO.includes(s.didit.estado);
+  const hayImagenes = !!(s.selfieUrl || s.documentoUrl || s.reversoUrl || s.retratoUrl);
 
   function agregarMotivo(m: string) {
     setComentario((prev) => (prev.trim() === '' ? m : prev.includes(m) ? prev : `${prev.trim()} ${m}`));
@@ -251,19 +339,67 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
         <p className="py-1 text-vela-text-dim"><span className="text-vela-text-faint">Alias: </span>{s.alias || '—'}</p>
         <p className="py-1 text-vela-text-dim break-all"><span className="text-vela-text-faint">Correo: </span>{s.correo || '—'}</p>
         <p className="py-1 text-vela-text-dim"><span className="text-vela-text-faint">Teléfono: </span>{s.telefono || '—'}</p>
+        <p className="py-1 text-vela-text-dim"><span className="text-vela-text-faint">Es: </span>{etiquetaGenero(s.genero)}</p>
+        <p className="py-1 text-vela-text-dim"><span className="text-vela-text-faint">Quiere conocer: </span>{etiquetaBusca(s.buscaGeneros)}</p>
       </div>
+
+      {s.datosDoc && (
+        <div className="rounded-2xl border border-vela-line bg-vela-surface-2 p-4 text-sm mb-4">
+          <p className="font-bold text-vela-text mb-2">Datos leídos del documento</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nombre en el documento: </span>{s.datosDoc.nombre || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nombre registrado: </span>{s.nombre || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nacimiento (documento): </span>{s.datosDoc.nacimiento || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nacimiento (registrado): </span>{s.nacimientoRegistrado || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim break-all">
+              <span className="text-vela-text-faint">Número: </span>{s.datosDoc.numero || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Tipo: </span>{s.datosDoc.tipo || '—'}
+              {s.datosDoc.vence ? ` · vence ${s.datosDoc.vence}` : ''}
+            </p>
+          </div>
+        </div>
+      )}
+
+      {s.didit && (
+        <div className="rounded-2xl border border-vela-line bg-vela-surface-2 p-4 text-sm mb-4">
+          <p className="font-bold text-vela-text">
+            Verificación automática (Didit): <span className="text-vela-public">{etiquetaDidit(s.didit.estado)}</span>
+          </p>
+          {s.didit.motivos.length > 0 && (
+            <ul className="mt-2 list-disc pl-5 text-xs text-vela-text-dim leading-relaxed">
+              {s.didit.motivos.map((m, i) => <li key={i}>{m}</li>)}
+            </ul>
+          )}
+          <p className="text-[11px] text-vela-text-faint mt-2 break-all">Sesión: {s.didit.sessionId}</p>
+          {diditEnCurso && (
+            <p className="text-xs text-vela-amber mt-2">La persona todavía no termina la verificación. Espera a que la complete.</p>
+          )}
+        </div>
+      )}
 
       {s.sinDocumentos ? (
         <div className="rounded-2xl border border-vela-amber/40 bg-vela-surface-2 p-4 text-sm text-vela-text-dim mb-4">
           Esta persona no tiene documentos guardados (se registró antes de que existiera la tabla de verificación).
           Puedes rechazarla con un comentario para que vuelva a enviarlos.
         </div>
-      ) : (
+      ) : hayImagenes ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-          <Imagen titulo="Selfie con documento" url={s.selfieUrl} />
-          <Imagen titulo="Documento de identidad" url={s.documentoUrl} />
+          <Imagen titulo="Selfie" url={s.selfieUrl} />
+          <Imagen titulo="Documento (frente)" url={s.documentoUrl} />
+          {(s.reversoUrl || s.retratoUrl) && <Imagen titulo="Documento (reverso)" url={s.reversoUrl} />}
+          {(s.reversoUrl || s.retratoUrl) && <Imagen titulo="Retrato del documento" url={s.retratoUrl} />}
         </div>
-      )}
+      ) : null}
 
       {errorLocal !== '' && <p className="text-sm text-vela-safety mb-3">{errorLocal}</p>}
 
@@ -271,7 +407,7 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
         <div className="flex gap-3">
           <button
             onClick={() => enviar('aprobar')}
-            disabled={procesando || s.sinDocumentos}
+            disabled={procesando || s.sinDocumentos || diditEnCurso}
             className="flex-1 h-14 rounded-full bg-vela-verified text-white text-base font-bold flex items-center justify-center disabled:opacity-50"
           >
             {procesando ? 'Procesando...' : 'Aprobar'}

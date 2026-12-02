@@ -13,7 +13,8 @@ export async function crearSesionDidit(vendorData: string, callback: string): Pr
   const res = await fetch(`${BASE}/v3/session/`, {
     method: 'POST',
     headers: { 'x-api-key': apiKey, 'Content-Type': 'application/json' },
-    body: JSON.stringify({ workflow_id: workflowId, vendor_data: vendorData, callback }),
+    // language: 'es' fuerza la pantalla de verificación en español (sin esto usa el idioma del navegador o inglés).
+    body: JSON.stringify({ workflow_id: workflowId, vendor_data: vendorData, callback, language: 'es' }),
   });
   const data = await res.json().catch(() => null);
   if (!res.ok || !data) {
@@ -23,6 +24,17 @@ export async function crearSesionDidit(vendorData: string, callback: string): Pr
   const sessionId: string | undefined = data.session_id;
   if (!url || !sessionId) throw new Error('Didit no devolvió url o session_id');
   return { sessionId, url };
+}
+
+/** Decisión completa de una sesión (datos del documento y enlaces temporales a las imágenes). */
+export async function obtenerDecisionDidit(sessionId: string): Promise<any | null> {
+  const apiKey = process.env.DIDIT_API_KEY;
+  if (!apiKey) throw new Error('Falta DIDIT_API_KEY');
+  const res = await fetch(`${BASE}/v3/session/${encodeURIComponent(sessionId)}/decision/`, {
+    headers: { 'x-api-key': apiKey },
+  });
+  if (!res.ok) throw new Error(`Didit respondió ${res.status} al pedir la decisión`);
+  return res.json().catch(() => null);
 }
 
 function acortarFlotantes(v: unknown): unknown {
