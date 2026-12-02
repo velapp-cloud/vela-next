@@ -18,7 +18,7 @@ import { CAPACIDADES } from '@/lib/planes/capacidades';
 
 type Capacidad = (typeof CAPACIDADES)['basico'];
 
-export type FuncionDePlan = 'vistas_extra' | 'filtros_avanzados';
+export type FuncionDePlan = 'vistas_extra' | 'filtros_avanzados' | 'explorar_categorias';
 
 const ORDEN_PLANES = ['basico', 'premium', 'gold', 'vip'] as const;
 type IdPlan = (typeof ORDEN_PLANES)[number];
@@ -37,6 +37,11 @@ const FUNCIONES: Record<
     descripcion: 'Filtrar por ciudad, calificación y preferencias del perfil es de los planes Gold y VIP.',
     incluida: (cap) => cap.filtrosAvanzados,
   },
+  explorar_categorias: {
+    titulo: 'Explorar por categorías',
+    descripcion: 'Descubre perfiles por tipo de compañía y lugar de encuentro. Es exclusivo del plan VIP.',
+    incluida: (cap) => cap === CAPACIDADES.vip,
+  },
 };
 
 /** Lo que incluye cada plan, para mostrarlo en la ventana. */
@@ -45,6 +50,7 @@ function beneficios(id: IdPlan, cap: Capacidad): string[] {
   if (cap.filtrosAvanzados) lista.push('Filtros avanzados');
   if (!cap.vistaUnicaForzada) lista.push('Vistas de cuadrícula y lista');
   if (id === 'vip') lista.push('Ves todos los perfiles, sin límite de zona');
+  if (id === 'vip') lista.push('Explorar por categorías');
   return lista;
 }
 

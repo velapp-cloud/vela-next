@@ -12,10 +12,41 @@ import {
   IconoPerfil,
 } from '@/components/iconos';
 
+/** Ícono de la pestaña "Explorar" (categorías): cuatro cuadros. */
+function IconoCategorias({ size = 24, stroke = 1.75 }: { size?: number; stroke?: number }) {
+  return (
+    <svg
+      width={size}
+      height={size}
+      viewBox="0 0 24 24"
+      fill="none"
+      stroke="currentColor"
+      strokeWidth={stroke}
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      aria-hidden="true"
+    >
+      <rect x="3.5" y="3.5" width="7" height="7" rx="1.8" />
+      <rect x="13.5" y="3.5" width="7" height="7" rx="1.8" />
+      <rect x="3.5" y="13.5" width="7" height="7" rx="1.8" />
+      <rect x="13.5" y="13.5" width="7" height="7" rx="1.8" />
+    </svg>
+  );
+}
+
 // Seguridad es el botón flotante rojo y Planes se abre desde la ventana de "mejora tu plan",
 // por eso ya no van en la barra.
-const TABS: { href: string; label: string; Icono: typeof IconoExplorar }[] = [
-  { href: '/explorar', label: 'Vela', Icono: IconoExplorar },
+// "Swipe" es la pantalla de tarjetas (URL /explorar); "Explorar" (/categorias) es solo para quienes
+// quieren conocer y abre las categorías, un módulo del plan VIP.
+const TABS: {
+  href: string;
+  label: string;
+  // eslint-disable-next-line @typescript-eslint/no-explicit-any
+  Icono: React.ComponentType<any>;
+  soloCliente?: boolean;
+}[] = [
+  { href: '/explorar', label: 'Swipe', Icono: IconoExplorar },
+  { href: '/categorias', label: 'Explorar', Icono: IconoCategorias, soloCliente: true },
   { href: '/chat', label: 'Chat', Icono: IconoChats },
   { href: '/encuentro', label: 'Encuentro', Icono: IconoEncuentros },
   { href: '/perfil', label: 'Perfil', Icono: IconoPerfil },
@@ -26,6 +57,8 @@ export default function TabBar() {
   const { perfil } = useSession();
   const sinLeer = useTotalSinLeer(perfil?.id, perfil?.rol as 'cliente' | 'proveedora' | undefined);
   const solicitudes = useSolicitudesPendientes(perfil?.id, pathname);
+
+  const tabsVisibles = TABS.filter((t) => !t.soloCliente || perfil?.rol === 'cliente');
 
   return (
     <nav
@@ -43,9 +76,9 @@ export default function TabBar() {
         Vela
       </Link>
 
-      {TABS.map((tab) => {
+      {tabsVisibles.map((tab) => {
         const esActual = pathname === tab.href;
-        // Chat: número de conversaciones por abrir. Vela: punto si hay solicitudes por revisar.
+        // Chat: número de conversaciones por abrir. Swipe: punto si hay solicitudes por revisar.
         const conteo = tab.href === '/chat' ? sinLeer : 0;
         const hayPunto = tab.href === '/explorar' && solicitudes > 0;
         return (
