@@ -129,8 +129,10 @@ async function procesarEvento(evento: any) {
   const servicio = crearClienteServicio();
   const sessionId: string = evento.session_id;
   const estado: string = evento.status;
-  // En sandbox los documentos son inventados: ahí solo se registran los datos, sin cruzarlos.
-  const esPrueba = ['sandbox', 'test'].includes(String(evento.environment ?? '').toLowerCase());
+  // En sandbox los documentos son de prueba. Por defecto ahí no se cruzan los datos, pero con
+  // DIDIT_VALIDAR_EN_SANDBOX=true se aplican las mismas reglas que en producción (sin gastar crédito).
+  const sandbox = ['sandbox', 'test'].includes(String(evento.environment ?? '').toLowerCase());
+  const esPrueba = sandbox && process.env.DIDIT_VALIDAR_EN_SANDBOX !== 'true';
 
   // 1) Localiza la solicitud por session_id (o por vendor_data = id del perfil).
   let { data: verif } = await servicio
