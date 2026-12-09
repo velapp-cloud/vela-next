@@ -1,6 +1,7 @@
 'use client';
 
 import PlanBadge from '@/components/PlanBadge';
+import AccionesCuentaAdmin from '@/components/AccionesCuentaAdmin';
 import { IconMail, IconPhone } from '@tabler/icons-react';
 
 export type PerfilAdmin = {
@@ -37,7 +38,18 @@ export function RolBadge({ esAdmin, rol }: { esAdmin: boolean; rol: string }) {
   );
 }
 
-export function TarjetaPerfilAdmin({ p }: { p: PerfilAdmin }) {
+/**
+ * Tarjeta de un perfil en el panel de administración.
+ * Si se pasa `onGestionado`, la tarjeta muestra los botones "Reiniciar verificación" y "Eliminar cuenta"
+ * (nunca en cuentas de administrador). Las listas que no lo pasan siguen viéndose igual que antes.
+ */
+export function TarjetaPerfilAdmin({
+  p,
+  onGestionado,
+}: {
+  p: PerfilAdmin;
+  onGestionado?: (mensaje: string) => void;
+}) {
   const fecha = p.fecha
     ? new Date(p.fecha).toLocaleDateString('es-SV', { day: 'numeric', month: 'short', year: 'numeric' })
     : '—';
@@ -71,6 +83,12 @@ export function TarjetaPerfilAdmin({ p }: { p: PerfilAdmin }) {
           {p.fechaEtiqueta}: {fecha}
         </p>
       </div>
+
+      {onGestionado && !p.esAdmin && (
+        <div className="pt-3 border-t border-vela-line">
+          <AccionesCuentaAdmin perfilId={p.id} nombre={p.alias || p.nombre || p.correo} onHecho={onGestionado} />
+        </div>
+      )}
     </div>
   );
 }
