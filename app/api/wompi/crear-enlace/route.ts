@@ -7,6 +7,7 @@
  *
  * Velocidad: el perfil y el conteo de pagos pendientes se piden a la vez, y lo que solo es
  * registro interno (guardar el enlace, marcar un pago como fallido) se hace DESPUÉS de responder.
+ * En el registro del servidor queda una línea "[wompi] crear-enlace" con cuánto tardó cada etapa.
  */
 import { NextResponse, after } from 'next/server';
 import { randomBytes } from 'crypto';
@@ -26,6 +27,7 @@ const SITIO = process.env.SITE_URL ?? 'https://www.myvelapp.com';
 const MONTO_CUENTA_PRUEBA = 1.0;
 
 export async function POST(req: Request) {
+  const t0 = Date.now();
   const token = (req.headers.get('authorization') ?? '').replace(/^Bearer\s+/i, '').trim();
   if (!token) {
     return NextResponse.json({ error: 'Debes iniciar sesión.' }, { status: 401 });
@@ -54,8 +56,9 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Tu sesión expiró. Entra de nuevo.' }, { status: 401 });
   }
   const usuarioId = auth.user.id;
+  const tAuth = Date.now();
 
-  // Perfil y conteo de pagos pendientes (último hora) en paralelo.
+  // Perfil y conteo de pagos pendientes (última hora) en paralelo.
   const haceUnaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString();
   const [{ data: perfil }, { count }] = await Promise.all([
     servicio
@@ -70,6 +73,7 @@ export async function POST(req: Request) {
       .eq('estado', 'pendiente')
       .gte('creado_en', haceUnaHora),
   ]);
+  const tPerfil = Date.now();
 
   if (!perfil || perfil.cuenta_eliminada) {
     return NextResponse.json({ error: 'Cuenta no disponible.' }, { status: 403 });
@@ -97,6 +101,7 @@ export async function POST(req: Request) {
     console.error('[wompi] no se pudo registrar el pago:', errorInsert.message);
     return NextResponse.json({ error: 'No se pudo iniciar el pago. Intenta de nuevo.' }, { status: 500 });
   }
+  const tInsert = Date.now();
 
   try {
     const enlace = await crearEnlacePago({
@@ -105,6 +110,14 @@ export async function POST(req: Request) {
       nombreProducto: `Vela ${cap.label} - ${dias} dias`,
       urlRedirect: `${SITIO}/planes/gracias`,
       urlWebhook: `${SITIO}/api/wompi/webhook`,
+    });
+    const tWompi = Date.now();
+    console.log('[wompi] crear-enlace', {
+      authMs: tAuth - t0,
+      perfilMs: tPerfil - tAuth,
+      insertMs: tInsert - tPerfil,
+      wompiMs: tWompi - tInsert,
+      totalMs: tWompi - t0,
     });
 
     // Guardar el enlace es solo registro interno: se hace después de responder.

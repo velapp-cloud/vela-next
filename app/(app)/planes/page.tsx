@@ -1,6 +1,6 @@
 'use client';
 
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/lib/session/SessionProvider';
 import { CAPACIDADES, type Plan } from '@/lib/planes/capacidades';
@@ -11,6 +11,7 @@ import PlanBadge, { ESTILO_PLAN } from '@/components/PlanBadge';
  * El cliente elige plan y por cuánto tiempo (mensual 30 días / semanal 7 días).
  * El precio mostrado cambia con la elección y es el MISMO que el servidor cobra.
  * El plan NO se cambia aquí: lo activa el servidor cuando Wompi confirma el pago.
+ * Al abrirse, se "calienta" el servidor de pagos para que el botón responda más rápido.
  */
 const ORDEN_PLANES: Plan[] = ['basico', 'premium', 'gold', 'vip'];
 
@@ -27,6 +28,23 @@ export default function Planes() {
   const [periodo, setPeriodo] = useState<Periodo>('mes');
   const [cambiando, setCambiando] = useState<Plan | null>(null);
   const [error, setError] = useState('');
+
+  // Calentamiento: despierta la función de pago y deja listo el token de Wompi antes de que toques un botón.
+  useEffect(() => {
+    if (!perfil?.id) return;
+    let cancelado = false;
+    (async () => {
+      try {
+        const { data } = await createClient().auth.getSession();
+        const token = data.session?.access_token;
+        if (!token || cancelado) return;
+        await fetch('/api/wompi/calentar', { method: 'POST', headers: { authorization: `Bearer ${token}` } });
+      } catch {
+        // Es solo un calentamiento: si falla, el pago funciona igual.
+      }
+    })();
+    return () => { cancelado = true; };
+  }, [perfil?.id]);
 
   async function pagar(plan: Plan) {
     if (!perfil || cambiando) return;

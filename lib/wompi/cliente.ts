@@ -43,6 +43,19 @@ async function obtenerToken(): Promise<string> {
   return tokenEnCache.token;
 }
 
+/**
+ * Pide (y deja guardado en memoria) el token de Wompi sin hacer nada más.
+ * Se usa al abrir la pantalla de planes para que el pago no pague el arranque en frío.
+ * Nunca lanza error: si falla, el pago lo vuelve a intentar normalmente.
+ */
+export async function calentarWompi(): Promise<void> {
+  try {
+    await obtenerToken();
+  } catch {
+    // Es solo un calentamiento.
+  }
+}
+
 export type EnlaceCreado = { idEnlace: number; urlEnlace: string };
 
 export async function crearEnlacePago(datos: {

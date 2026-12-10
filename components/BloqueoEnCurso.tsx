@@ -72,11 +72,14 @@ export default function BloqueoEnCurso() {
     revisar();
   }, [revisar]);
 
+  // Solo las citas donde participo. Antes se escuchaban los cambios de TODAS las citas de la app,
+  // y cada cambio ajeno disparaba consultas en este teléfono.
   useEffect(() => {
     if (!perfil?.id) return;
     const canal = supabase
       .channel(`bloqueo-en-curso-${perfil.id}`)
-      .on('postgres_changes', { event: '*', schema: 'public', table: 'citas' }, () => revisar())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'citas', filter: `cliente_id=eq.${perfil.id}` }, () => revisar())
+      .on('postgres_changes', { event: '*', schema: 'public', table: 'citas', filter: `proveedora_id=eq.${perfil.id}` }, () => revisar())
       .subscribe();
     return () => { supabase.removeChannel(canal); };
   }, [perfil?.id, supabase, revisar]);
