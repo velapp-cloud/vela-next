@@ -8,9 +8,7 @@
  * Muestra el género de la persona, a quién quiere conocer, las fotos guardadas, los datos que Didit leyó del
  * documento junto a lo que la persona registró, y el estado de Didit con sus motivos.
  *
- * Cada cuenta tiene dos acciones de limpieza (POST /api/admin/reiniciar-usuario):
- *  - Reiniciar verificación: borra datos y fotos de la verificación y la persona la repite con su misma cuenta.
- *  - Eliminar cuenta: borra la cuenta completa para que se registre de nuevo desde cero.
+ * Cada cuenta tiene los botones "Reiniciar verificación" y "Eliminar cuenta" (components/AccionesCuentaAdmin).
  * Además hay un buscador (correo, alias o nombre) para actuar sobre cuentas que ya no están pendientes.
  */
 import { useCallback, useEffect, useState } from 'react';
@@ -18,6 +16,7 @@ import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { calcularEdad } from '@/lib/utils/edad';
 import { IconoCerrar } from '@/components/iconos';
+import AccionesCuentaAdmin from '@/components/AccionesCuentaAdmin';
 
 type DiditInfo = {
   sessionId: string;
@@ -377,7 +376,7 @@ function BuscadorCuentas({ onHecho }: { onHecho: (mensaje: string) => void }) {
                   <p className="text-xs text-vela-amber mt-2">Cuenta de administrador: no se puede reiniciar ni eliminar.</p>
                 ) : (
                   <div className="mt-3">
-                    <AccionesCuenta perfilId={c.id} nombre={c.nombre_completo || c.alias || c.correo} onHecho={alHacer} />
+                    <AccionesCuentaAdmin perfilId={c.id} nombre={c.nombre_completo || c.alias || c.correo} onHecho={alHacer} />
                   </div>
                 )}
               </div>
@@ -386,128 +385,6 @@ function BuscadorCuentas({ onHecho }: { onHecho: (mensaje: string) => void }) {
         )}
       </div>
     </details>
-  );
-}
-
-type AccionCuenta = 'reiniciar' | 'eliminar';
-
-/** Los dos botones de limpieza, cada uno con su confirmación. */
-function AccionesCuenta({ perfilId, nombre, onHecho }: { perfilId: string; nombre: string; onHecho: (mensaje: string) => void }) {
-  const [accion, setAccion] = useState<AccionCuenta | null>(null);
-  const [texto, setTexto] = useState('');
-  const [procesando, setProcesando] = useState(false);
-  const [error, setError] = useState('');
-
-  const puedeConfirmar = accion === 'reiniciar' || (accion === 'eliminar' && texto.trim().toUpperCase() === 'ELIMINAR');
-
-  function cancelar() {
-    setAccion(null);
-    setTexto('');
-    setError('');
-  }
-
-  async function confirmar() {
-    if (!accion || !puedeConfirmar || procesando) return;
-    const accionActual = accion;
-    setProcesando(true);
-    setError('');
-    try {
-      const res = await fetch('/api/admin/reiniciar-usuario', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ perfilId, accion: accionActual }),
-      });
-      const json = await res.json().catch(() => null);
-      if (!res.ok || !json?.ok) {
-        setError(json?.error ?? 'No se pudo completar la acción.');
-        setProcesando(false);
-        return;
-      }
-      const base =
-        accionActual === 'reiniciar'
-          ? `Se reinició la verificación de ${nombre}. Al entrar verá "Continuar verificación".`
-          : `Se eliminó la cuenta de ${nombre}. Puede registrarse de nuevo desde cero.`;
-      const avisos = Array.isArray(json.avisos) && json.avisos.length > 0 ? ` Avisos: ${json.avisos.join(' · ')}` : '';
-      setProcesando(false);
-      cancelar();
-      onHecho(base + avisos);
-    } catch {
-      setError('No se pudo conectar con el servidor.');
-      setProcesando(false);
-    }
-  }
-
-  if (accion === null) {
-    return (
-      <div className="flex flex-col sm:flex-row gap-2">
-        <button
-          type="button"
-          onClick={() => setAccion('reiniciar')}
-          className="flex-1 h-12 rounded-full border-2 border-vela-amber text-vela-amber text-sm font-bold flex items-center justify-center"
-        >
-          Reiniciar verificación
-        </button>
-        <button
-          type="button"
-          onClick={() => setAccion('eliminar')}
-          className="flex-1 h-12 rounded-full border-2 border-vela-safety text-vela-safety text-sm font-bold flex items-center justify-center"
-        >
-          Eliminar cuenta
-        </button>
-      </div>
-    );
-  }
-
-  return (
-    <div className="rounded-2xl border border-vela-line bg-vela-surface p-4">
-      {accion === 'reiniciar' ? (
-        <>
-          <p className="text-sm font-bold text-vela-text mb-1">¿Reiniciar la verificación de {nombre}?</p>
-          <p className="text-xs text-vela-text-faint leading-relaxed mb-3">
-            Se borran los datos leídos del documento, el resultado de Didit y todas las fotos de verificación. La cuenta,
-            el correo y la contraseña se quedan. El estado vuelve a pendiente y la persona repite la verificación al
-            entrar. Si tenía la prueba VIP, se quita y se otorga de nuevo al aprobarla.
-          </p>
-        </>
-      ) : (
-        <>
-          <p className="text-sm font-bold text-vela-safety mb-1">¿Eliminar la cuenta de {nombre}?</p>
-          <p className="text-xs text-vela-text-faint leading-relaxed mb-3">
-            Se borra TODO: perfil, fotos, documentos, chats, citas, solicitudes, pagos, reseñas y el acceso con su
-            correo. No se puede deshacer. Podrá registrarse de nuevo desde cero. Escribe ELIMINAR para confirmar.
-          </p>
-          <input
-            value={texto}
-            onChange={(e) => setTexto(e.target.value)}
-            placeholder="ELIMINAR"
-            className="w-full mb-3 bg-vela-surface-2 border border-vela-line rounded-2xl px-4 h-12 text-base text-vela-text outline-none focus:border-vela-safety/60"
-          />
-        </>
-      )}
-
-      {error !== '' && <p className="text-sm text-vela-safety mb-3">{error}</p>}
-
-      <div className="flex gap-3">
-        <button
-          type="button"
-          onClick={cancelar}
-          disabled={procesando}
-          className="flex-1 h-12 rounded-full bg-vela-surface-2 border border-vela-line text-vela-text-faint text-sm font-bold flex items-center justify-center"
-        >
-          Cancelar
-        </button>
-        <button
-          type="button"
-          onClick={confirmar}
-          disabled={procesando || !puedeConfirmar}
-          className={`flex-1 h-12 rounded-full text-white text-sm font-bold flex items-center justify-center disabled:opacity-50 ${
-            accion === 'eliminar' ? 'bg-vela-safety' : 'bg-vela-amber'
-          }`}
-        >
-          {procesando ? 'Procesando...' : accion === 'eliminar' ? 'Eliminar para siempre' : 'Sí, reiniciar'}
-        </button>
-      </div>
-    </div>
   );
 }
 
@@ -720,7 +597,7 @@ function TarjetaSolicitud({
 
       <div className="mt-4 pt-4 border-t border-vela-line">
         <p className="text-[11px] font-bold text-vela-text-faint tracking-wide mb-2">LIMPIEZA DE LA CUENTA</p>
-        <AccionesCuenta perfilId={s.perfilId} nombre={s.alias || s.nombre || s.correo} onHecho={onGestionado} />
+        <AccionesCuentaAdmin perfilId={s.perfilId} nombre={s.alias || s.nombre || s.correo} onHecho={onGestionado} />
       </div>
     </div>
   );
