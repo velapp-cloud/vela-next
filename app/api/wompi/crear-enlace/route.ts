@@ -4,8 +4,11 @@
  * periodo: 'mes' (30 días) o 'semana' (7 días). Si no viene, se asume 'mes'.
  * Crea un pago pendiente y un enlace de Wompi; responde { url } para redirigir al cliente.
  * El monto sale SIEMPRE de CAPACIDADES en el servidor (cuentas de prueba pagan $1.00).
+ *
+ * Velocidad: el perfil y el conteo de pagos pendientes se piden a la vez, y lo que solo es
+ * registro interno (guardar el enlace, marcar un pago como fallido) se hace DESPUÉS de responder.
  */
-import { NextResponse } from 'next/server';
+import { NextResponse, after } from 'next/server';
 import { randomBytes } from 'crypto';
 import { crearClienteServicio } from '@/lib/supabase/servicio';
 import { crearEnlacePago } from '@/lib/wompi/cliente';
@@ -28,12 +31,6 @@ export async function POST(req: Request) {
     return NextResponse.json({ error: 'Debes iniciar sesión.' }, { status: 401 });
   }
 
-  const servicio = crearClienteServicio();
-  const { data: auth, error: errorAuth } = await servicio.auth.getUser(token);
-  if (errorAuth || !auth.user) {
-    return NextResponse.json({ error: 'Tu sesión expiró. Entra de nuevo.' }, { status: 401 });
-  }
-
   let plan: unknown;
   let periodo: unknown;
   try {
@@ -51,23 +48,33 @@ export async function POST(req: Request) {
   const periodoElegido: Periodo = periodo === 'semana' ? 'semana' : 'mes';
   const dias = DIAS_POR_PERIODO[periodoElegido];
 
-  const { data: perfil } = await servicio
-    .from('perfiles')
-    .select('id, es_cuenta_prueba, cuenta_eliminada')
-    .eq('id', auth.user.id)
-    .maybeSingle();
+  const servicio = crearClienteServicio();
+  const { data: auth, error: errorAuth } = await servicio.auth.getUser(token);
+  if (errorAuth || !auth.user) {
+    return NextResponse.json({ error: 'Tu sesión expiró. Entra de nuevo.' }, { status: 401 });
+  }
+  const usuarioId = auth.user.id;
+
+  // Perfil y conteo de pagos pendientes (último hora) en paralelo.
+  const haceUnaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+  const [{ data: perfil }, { count }] = await Promise.all([
+    servicio
+      .from('perfiles')
+      .select('id, es_cuenta_prueba, cuenta_eliminada')
+      .eq('id', usuarioId)
+      .maybeSingle(),
+    servicio
+      .from('pagos')
+      .select('id', { count: 'exact', head: true })
+      .eq('usuario_id', usuarioId)
+      .eq('estado', 'pendiente')
+      .gte('creado_en', haceUnaHora),
+  ]);
+
   if (!perfil || perfil.cuenta_eliminada) {
     return NextResponse.json({ error: 'Cuenta no disponible.' }, { status: 403 });
   }
-
   // Freno simple: máximo 5 pagos pendientes en la última hora.
-  const haceUnaHora = new Date(Date.now() - 60 * 60 * 1000).toISOString();
-  const { count } = await servicio
-    .from('pagos')
-    .select('id', { count: 'exact', head: true })
-    .eq('usuario_id', perfil.id)
-    .eq('estado', 'pendiente')
-    .gte('creado_en', haceUnaHora);
   if ((count ?? 0) >= 5) {
     return NextResponse.json({ error: 'Demasiados intentos. Espera un momento e intenta de nuevo.' }, { status: 429 });
   }
@@ -99,14 +106,25 @@ export async function POST(req: Request) {
       urlRedirect: `${SITIO}/planes/gracias`,
       urlWebhook: `${SITIO}/api/wompi/webhook`,
     });
-    await servicio
-      .from('pagos')
-      .update({ wompi_id_enlace: enlace.idEnlace, url_enlace: enlace.urlEnlace })
-      .eq('referencia', referencia);
+
+    // Guardar el enlace es solo registro interno: se hace después de responder.
+    after(async () => {
+      const { error } = await servicio
+        .from('pagos')
+        .update({ wompi_id_enlace: enlace.idEnlace, url_enlace: enlace.urlEnlace })
+        .eq('referencia', referencia);
+      if (error) console.error('[wompi] no se pudo guardar el enlace del pago:', error.message);
+    });
+
     return NextResponse.json({ url: enlace.urlEnlace });
   } catch (err: any) {
     console.error('[wompi] error creando enlace:', err?.message ?? err);
-    await servicio.from('pagos').update({ estado: 'fallido', resultado_wompi: 'ERROR_AL_CREAR_ENLACE' }).eq('referencia', referencia);
+    after(async () => {
+      await servicio
+        .from('pagos')
+        .update({ estado: 'fallido', resultado_wompi: 'ERROR_AL_CREAR_ENLACE' })
+        .eq('referencia', referencia);
+    });
     return NextResponse.json({ error: 'No se pudo conectar con Wompi. Intenta de nuevo.' }, { status: 502 });
   }
 }
