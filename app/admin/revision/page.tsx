@@ -5,19 +5,31 @@
  * Cola de verificación de identidad. Solo accesible para es_admin
  * (lo protege app/admin/layout.tsx).
  *
- * Muestra además el género de la persona, a quién quiere conocer y, si se verificó con Didit,
- * el estado de esa verificación y sus motivos (las imágenes del documento se ven en la consola de Didit).
+ * Muestra el género de la persona, a quién quiere conocer, las fotos guardadas, los datos que Didit leyó del
+ * documento junto a lo que la persona registró, y el estado de Didit con sus motivos.
+ *
+ * Cada cuenta tiene los botones "Reiniciar verificación" y "Eliminar cuenta" (components/AccionesCuentaAdmin).
+ * Además hay un buscador (correo, alias o nombre) para actuar sobre cuentas que ya no están pendientes.
  */
 import { useCallback, useEffect, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { calcularEdad } from '@/lib/utils/edad';
 import { IconoCerrar } from '@/components/iconos';
+import AccionesCuentaAdmin from '@/components/AccionesCuentaAdmin';
 
 type DiditInfo = {
   sessionId: string;
   estado: string;
   motivos: string[];
+};
+
+type DatosDocumento = {
+  nombre: string;
+  nacimiento: string;
+  numero: string;
+  tipo: string;
+  vence: string;
 };
 
 type Solicitud = {
@@ -29,13 +41,26 @@ type Solicitud = {
   rol: string;
   ciudad: string;
   edad: number | null;
+  nacimientoRegistrado: string;
   genero: string;
   buscaGeneros: string[];
   creado: string;
   selfieUrl: string | null;
   documentoUrl: string | null;
+  reversoUrl: string | null;
+  retratoUrl: string | null;
+  datosDoc: DatosDocumento | null;
   didit: DiditInfo | null;
   sinDocumentos: boolean;
+};
+
+type CuentaBuscada = {
+  id: string;
+  alias: string;
+  nombre_completo: string;
+  correo: string;
+  estado_verificacion: string;
+  es_admin: boolean;
 };
 
 const MOTIVOS_RAPIDOS = [
@@ -111,7 +136,9 @@ export default function RevisionAdmin() {
     const ids = lista.map((p: any) => p.id);
     const { data: verifs, error: errVerifs } = await supabase
       .from('verificaciones_identidad')
-      .select('perfil_id, selfie_url, documento_url, proveedor, didit_session_id, didit_estado, didit_motivos, creado_en')
+      .select(
+        'perfil_id, selfie_url, documento_url, doc_reverso_url, doc_retrato_url, proveedor, didit_session_id, didit_estado, didit_motivos, doc_nombre, doc_fecha_nacimiento, doc_numero, doc_numero_personal, doc_tipo, doc_vence, creado_en',
+      )
       .in('perfil_id', ids)
       .order('creado_en', { ascending: false });
 
@@ -140,6 +167,22 @@ export default function RevisionAdmin() {
               motivos: v.didit_motivos ?? [],
             }
           : null;
+        const hayDatosDoc = !!(v?.doc_nombre || v?.doc_numero || v?.doc_numero_personal || v?.doc_fecha_nacimiento);
+        const datosDoc: DatosDocumento | null = hayDatosDoc
+          ? {
+              nombre: v.doc_nombre ?? '',
+              nacimiento: v.doc_fecha_nacimiento ?? '',
+              numero: v.doc_numero ?? v.doc_numero_personal ?? '',
+              tipo: v.doc_tipo ?? '',
+              vence: v.doc_vence ?? '',
+            }
+          : null;
+        const [selfieUrl, documentoUrl, reversoUrl, retratoUrl] = await Promise.all([
+          firmar(v?.selfie_url ?? null),
+          firmar(v?.documento_url ?? null),
+          firmar(v?.doc_reverso_url ?? null),
+          firmar(v?.doc_retrato_url ?? null),
+        ]);
         return {
           perfilId: p.id,
           alias: p.alias ?? '',
@@ -149,11 +192,15 @@ export default function RevisionAdmin() {
           rol: p.rol ?? '',
           ciudad: p.ciudad ?? '',
           edad: calcularEdad(p.fecha_nacimiento),
+          nacimientoRegistrado: p.fecha_nacimiento ? String(p.fecha_nacimiento).slice(0, 10) : '',
           genero: p.genero ?? '',
           buscaGeneros: p.busca_generos ?? [],
           creado: p.creado_en,
-          selfieUrl: await firmar(v?.selfie_url ?? null),
-          documentoUrl: await firmar(v?.documento_url ?? null),
+          selfieUrl,
+          documentoUrl,
+          reversoUrl,
+          retratoUrl,
+          datosDoc,
           didit,
           sinDocumentos: !v || (!v.selfie_url && !v.documento_url && !v.didit_session_id),
         };
@@ -175,6 +222,12 @@ export default function RevisionAdmin() {
   function alResolver(perfilId: string, mensaje: string) {
     setSolicitudes((prev) => prev.filter((s) => s.perfilId !== perfilId));
     setAviso(mensaje);
+  }
+
+  /** Después de reiniciar o eliminar una cuenta: se muestra el aviso y se vuelve a cargar la cola. */
+  function alGestionar(mensaje: string) {
+    setAviso(mensaje);
+    cargar();
   }
 
   return (
@@ -219,6 +272,8 @@ export default function RevisionAdmin() {
         </div>
       )}
 
+      <BuscadorCuentas onHecho={alGestionar} />
+
       {cargando ? (
         <p className="text-sm text-vela-text-faint text-center py-12">Cargando...</p>
       ) : solicitudes.length === 0 ? (
@@ -229,7 +284,7 @@ export default function RevisionAdmin() {
             {solicitudes.length} PENDIENTE{solicitudes.length === 1 ? '' : 'S'}
           </p>
           {solicitudes.map((s) => (
-            <TarjetaSolicitud key={s.perfilId} s={s} onResuelto={alResolver} />
+            <TarjetaSolicitud key={s.perfilId} s={s} onResuelto={alResolver} onGestionado={alGestionar} />
           ))}
         </div>
       )}
@@ -237,7 +292,111 @@ export default function RevisionAdmin() {
   );
 }
 
-function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: string, msg: string) => void }) {
+/** Busca cuentas por correo, alias o nombre para poder reiniciarlas o eliminarlas aunque ya no estén pendientes. */
+function BuscadorCuentas({ onHecho }: { onHecho: (mensaje: string) => void }) {
+  const [consulta, setConsulta] = useState('');
+  const [buscando, setBuscando] = useState(false);
+  const [resultados, setResultados] = useState<CuentaBuscada[] | null>(null);
+  const [errorBusqueda, setErrorBusqueda] = useState('');
+
+  async function buscar() {
+    // Se quitan los caracteres que rompen el filtro de la consulta.
+    const q = consulta.replace(/[%,()*]/g, ' ').trim();
+    if (q.length < 3 || buscando) return;
+    setBuscando(true);
+    setErrorBusqueda('');
+    const supabase = createClient();
+    const { data, error } = await supabase
+      .from('perfiles')
+      .select('id, alias, nombre_completo, correo, estado_verificacion, es_admin')
+      .or(`correo.ilike.%${q}%,alias.ilike.%${q}%,nombre_completo.ilike.%${q}%`)
+      .order('creado_en', { ascending: false })
+      .limit(10);
+    setBuscando(false);
+    if (error) {
+      setErrorBusqueda(`No se pudo buscar: ${error.message}`);
+      return;
+    }
+    setResultados(
+      (data ?? []).map((p: any) => ({
+        id: p.id,
+        alias: p.alias ?? '',
+        nombre_completo: p.nombre_completo ?? '',
+        correo: p.correo ?? '',
+        estado_verificacion: p.estado_verificacion ?? '',
+        es_admin: !!p.es_admin,
+      })),
+    );
+  }
+
+  function alHacer(mensaje: string) {
+    setResultados(null);
+    setConsulta('');
+    onHecho(mensaje);
+  }
+
+  return (
+    <details className="mb-6 rounded-3xl border border-vela-line bg-vela-surface p-5">
+      <summary className="cursor-pointer text-sm font-bold text-vela-text">
+        Gestionar una cuenta (reiniciar verificación o eliminar)
+      </summary>
+      <div className="mt-4">
+        <div className="flex gap-2">
+          <input
+            value={consulta}
+            onChange={(e) => setConsulta(e.target.value)}
+            onKeyDown={(e) => e.key === 'Enter' && buscar()}
+            placeholder="Correo, alias o nombre (mínimo 3 letras)"
+            className="flex-1 min-w-0 bg-vela-surface-2 border border-vela-line rounded-2xl px-4 h-12 text-base text-vela-text outline-none focus:border-vela-public/60"
+          />
+          <button
+            onClick={buscar}
+            disabled={buscando || consulta.replace(/[%,()*]/g, ' ').trim().length < 3}
+            className="h-12 px-5 rounded-full bg-vela-public text-white text-sm font-bold disabled:opacity-50"
+          >
+            {buscando ? 'Buscando...' : 'Buscar'}
+          </button>
+        </div>
+
+        {errorBusqueda !== '' && <p className="text-sm text-vela-safety mt-3">{errorBusqueda}</p>}
+
+        {resultados !== null && resultados.length === 0 && (
+          <p className="text-sm text-vela-text-faint mt-3">No se encontró ninguna cuenta.</p>
+        )}
+
+        {resultados !== null && resultados.length > 0 && (
+          <div className="flex flex-col gap-3 mt-4">
+            {resultados.map((c) => (
+              <div key={c.id} className="rounded-2xl border border-vela-line bg-vela-surface-2 p-4">
+                <p className="text-sm font-bold text-vela-text">{c.nombre_completo || c.alias || 'Sin nombre'}</p>
+                <p className="text-xs text-vela-text-faint mt-0.5 break-all">
+                  {c.correo || 'Sin correo'} · {c.alias || 'sin alias'} · estado: {c.estado_verificacion || '—'}
+                </p>
+                {c.es_admin ? (
+                  <p className="text-xs text-vela-amber mt-2">Cuenta de administrador: no se puede reiniciar ni eliminar.</p>
+                ) : (
+                  <div className="mt-3">
+                    <AccionesCuentaAdmin perfilId={c.id} nombre={c.nombre_completo || c.alias || c.correo} onHecho={alHacer} />
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
+    </details>
+  );
+}
+
+function TarjetaSolicitud({
+  s,
+  onResuelto,
+  onGestionado,
+}: {
+  s: Solicitud;
+  onResuelto: (id: string, msg: string) => void;
+  onGestionado: (msg: string) => void;
+}) {
   const [rechazando, setRechazando] = useState(false);
   const [comentario, setComentario] = useState('');
   const [procesando, setProcesando] = useState(false);
@@ -245,6 +404,7 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
 
   const comentarioValido = comentario.trim().length >= 10;
   const diditEnCurso = !!s.didit && DIDIT_EN_CURSO.includes(s.didit.estado);
+  const hayImagenes = !!(s.selfieUrl || s.documentoUrl || s.reversoUrl || s.retratoUrl);
 
   function agregarMotivo(m: string) {
     setComentario((prev) => (prev.trim() === '' ? m : prev.includes(m) ? prev : `${prev.trim()} ${m}`));
@@ -308,6 +468,33 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
         <p className="py-1 text-vela-text-dim"><span className="text-vela-text-faint">Quiere conocer: </span>{etiquetaBusca(s.buscaGeneros)}</p>
       </div>
 
+      {s.datosDoc && (
+        <div className="rounded-2xl border border-vela-line bg-vela-surface-2 p-4 text-sm mb-4">
+          <p className="font-bold text-vela-text mb-2">Datos leídos del documento</p>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-6">
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nombre en el documento: </span>{s.datosDoc.nombre || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nombre registrado: </span>{s.nombre || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nacimiento (documento): </span>{s.datosDoc.nacimiento || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Nacimiento (registrado): </span>{s.nacimientoRegistrado || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim break-all">
+              <span className="text-vela-text-faint">Número: </span>{s.datosDoc.numero || '—'}
+            </p>
+            <p className="py-1 text-vela-text-dim">
+              <span className="text-vela-text-faint">Tipo: </span>{s.datosDoc.tipo || '—'}
+              {s.datosDoc.vence ? ` · vence ${s.datosDoc.vence}` : ''}
+            </p>
+          </div>
+        </div>
+      )}
+
       {s.didit && (
         <div className="rounded-2xl border border-vela-line bg-vela-surface-2 p-4 text-sm mb-4">
           <p className="font-bold text-vela-text">
@@ -318,9 +505,7 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
               {s.didit.motivos.map((m, i) => <li key={i}>{m}</li>)}
             </ul>
           )}
-          <p className="text-[11px] text-vela-text-faint mt-2 break-all">
-            Sesión: {s.didit.sessionId}. Las imágenes del documento están en la consola de Didit (business.didit.me).
-          </p>
+          <p className="text-[11px] text-vela-text-faint mt-2 break-all">Sesión: {s.didit.sessionId}</p>
           {diditEnCurso && (
             <p className="text-xs text-vela-amber mt-2">La persona todavía no termina la verificación. Espera a que la complete.</p>
           )}
@@ -329,13 +514,15 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
 
       {s.sinDocumentos ? (
         <div className="rounded-2xl border border-vela-amber/40 bg-vela-surface-2 p-4 text-sm text-vela-text-dim mb-4">
-          Esta persona no tiene documentos guardados (se registró antes de que existiera la tabla de verificación).
-          Puedes rechazarla con un comentario para que vuelva a enviarlos.
+          Esta persona no tiene documentos guardados (se registró antes de que existiera la tabla de verificación, o su
+          verificación fue reiniciada). Puedes rechazarla con un comentario para que vuelva a enviarlos.
         </div>
-      ) : (s.selfieUrl || s.documentoUrl) ? (
+      ) : hayImagenes ? (
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mb-4">
-          <Imagen titulo="Selfie con documento" url={s.selfieUrl} />
-          <Imagen titulo="Documento de identidad" url={s.documentoUrl} />
+          <Imagen titulo="Selfie" url={s.selfieUrl} />
+          <Imagen titulo="Documento (frente)" url={s.documentoUrl} />
+          {(s.reversoUrl || s.retratoUrl) && <Imagen titulo="Documento (reverso)" url={s.reversoUrl} />}
+          {(s.reversoUrl || s.retratoUrl) && <Imagen titulo="Retrato del documento" url={s.retratoUrl} />}
         </div>
       ) : null}
 
@@ -407,6 +594,11 @@ function TarjetaSolicitud({ s, onResuelto }: { s: Solicitud; onResuelto: (id: st
           </div>
         </div>
       )}
+
+      <div className="mt-4 pt-4 border-t border-vela-line">
+        <p className="text-[11px] font-bold text-vela-text-faint tracking-wide mb-2">LIMPIEZA DE LA CUENTA</p>
+        <AccionesCuentaAdmin perfilId={s.perfilId} nombre={s.alias || s.nombre || s.correo} onHecho={onGestionado} />
+      </div>
     </div>
   );
 }
