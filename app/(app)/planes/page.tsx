@@ -1,6 +1,7 @@
 'use client';
 
 import { useEffect, useState } from 'react';
+import { useRouter } from 'next/navigation';
 import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/lib/session/SessionProvider';
 import { CAPACIDADES, type Plan } from '@/lib/planes/capacidades';
@@ -12,6 +13,7 @@ import PlanBadge, { ESTILO_PLAN } from '@/components/PlanBadge';
  * El precio mostrado cambia con la elección y es el MISMO que el servidor cobra.
  * El plan NO se cambia aquí: lo activa el servidor cuando Wompi confirma el pago.
  * Al abrirse, se "calienta" el servidor de pagos para que el botón responda más rápido.
+ * El encabezado ("Planes" + X para cerrar) queda fijo arriba aunque se haga scroll.
  */
 const ORDEN_PLANES: Plan[] = ['basico', 'premium', 'gold', 'vip'];
 
@@ -24,6 +26,7 @@ function precioDe(plan: Plan, periodo: Periodo): number {
 }
 
 export default function Planes() {
+  const router = useRouter();
   const { perfil } = useSession();
   const [periodo, setPeriodo] = useState<Periodo>('mes');
   const [cambiando, setCambiando] = useState<Plan | null>(null);
@@ -45,6 +48,12 @@ export default function Planes() {
     })();
     return () => { cancelado = true; };
   }, [perfil?.id]);
+
+  /** Cierra la pantalla: vuelve a donde estabas, o a Swipe si no hay pantalla anterior. */
+  function cerrar() {
+    if (typeof window !== 'undefined' && window.history.length > 1) router.back();
+    else router.push('/explorar');
+  }
 
   async function pagar(plan: Plan) {
     if (!perfil || cambiando) return;
@@ -95,8 +104,22 @@ export default function Planes() {
   const otroPeriodo: Periodo = periodo === 'mes' ? 'semana' : 'mes';
 
   return (
-    <main className="flex-1 px-6 py-8 max-w-md mx-auto w-full">
-      <h1 className="text-[28px] leading-tight font-bold text-vela-text mb-1">Planes</h1>
+    <main className="flex-1 px-6 pb-8 max-w-md mx-auto w-full">
+      {/* Encabezado fijo: se queda arriba al hacer scroll */}
+      <div className="sticky top-0 z-10 -mx-6 flex items-center justify-between gap-3 bg-vela-bg px-6 pb-3 pt-6">
+        <h1 className="text-[28px] leading-tight font-bold text-vela-text">Planes</h1>
+        <button
+          type="button"
+          onClick={cerrar}
+          aria-label="Cerrar"
+          className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-vela-surface-2 text-vela-text-dim"
+        >
+          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.4" strokeLinecap="round" aria-hidden="true">
+            <path d="M6 6l12 12M18 6L6 18" />
+          </svg>
+        </button>
+      </div>
+
       <p className="text-base text-vela-text-faint mb-5">Elige el plan que mejor se ajuste a lo que buscas.</p>
 
       {/* Por cuánto tiempo lo necesitas */}

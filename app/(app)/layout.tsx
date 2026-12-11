@@ -54,8 +54,11 @@ export default async function AppLayout({ children }: { children: React.ReactNod
             el contenido (con su propio scroll) y la barra de navegación.
             En celular la barra queda abajo; en computador, como menú lateral a la izquierda.
             La barra va primero en el código a propósito: así cualquier ventana emergente
-            (fotos, perfiles, filtros) siempre se pinta POR ENCIMA de ella. */}
-        <div className="flex h-dvh flex-col overflow-hidden md:flex-row">
+            (fotos, perfiles, filtros) siempre se pinta POR ENCIMA de ella.
+            Todo va fijo a la pantalla visible (fixed inset-0) en vez de h-dvh: en la app instalada
+            en el teléfono, h-dvh podía quedar más alto que la pantalla al refrescar y la barra
+            se iba hacia abajo, fuera de la vista. */}
+        <div className="fixed inset-0 flex flex-col overflow-hidden md:flex-row">
           <TabBar />
           <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
             <BloqueoEmergencia />

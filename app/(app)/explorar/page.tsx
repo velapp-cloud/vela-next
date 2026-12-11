@@ -14,6 +14,9 @@
  *   La pantalla recuerda filtros y el perfil donde ibas.
  * - proveedor: ve las solicitudes recibidas (components/SolicitudesRecibidas.tsx).
  * Los filtros viven en components/ModalFiltrosExplorar.tsx.
+ *
+ * Velocidad: no se vuelve a preguntar quién eres a la red (se usa el perfil de la sesión), los perfiles
+ * y mis "me encanta" se piden a la vez, el corazón responde al instante y se precargan las fotos siguientes.
  */
 import { useState, useEffect, useCallback, useRef, type ReactNode } from 'react';
 import Link from 'next/link';
@@ -211,6 +214,7 @@ function ExplorarCliente() {
   const { tieneAcceso, requerir, mostrarPlanes } = useAccesoPlan();
   const cap = perfil ? CAPACIDADES[perfil.plan] : CAPACIDADES.basico;
   const miPlan = perfil?.plan ?? 'basico';
+  const miId = perfil?.id;
 
   // Por defecto todos ven la tarjeta única. Quien no tiene las vistas extra en su plan siempre la ve.
   const [vista, setVista] = useState<Vista>('tarjeta');
@@ -314,8 +318,17 @@ function ExplorarCliente() {
 
     const ids = filasLote.map((f) => f.perfil_id);
     const conservadoPorId = new Map(filasLote.map((f) => [f.perfil_id, f.conservado]));
-    const { data, error } = await supabase.from('perfiles_publicos').select('*').in('id', ids);
 
+    // Los datos de los perfiles y a quiénes ya les di "me encanta" (para pintar el corazón) se piden a la vez.
+    const consultaFavoritos = miId
+      ? supabase.from('favoritos').select('perfil_guardado').eq('usuario_id', miId).in('perfil_guardado', ids)
+      : null;
+    const [resPerfiles, resFavoritos] = await Promise.all([
+      supabase.from('perfiles_publicos').select('*').in('id', ids),
+      consultaFavoritos ?? Promise.resolve({ data: [] as { perfil_guardado: string }[] }),
+    ]);
+
+    const { data, error } = resPerfiles;
     if (error) {
       console.error('Error cargando perfiles:', error);
       setErrorCarga('No se pudieron cargar los perfiles. Intenta de nuevo.');
@@ -323,17 +336,8 @@ function ExplorarCliente() {
       return;
     }
 
-    // A quiénes ya les di "me encanta" (para pintar el corazón).
-    const { data: userData } = await supabase.auth.getUser();
-    const userId = userData.user?.id;
-    if (userId) {
-      const { data: favs } = await supabase
-        .from('favoritos')
-        .select('perfil_guardado')
-        .eq('usuario_id', userId)
-        .in('perfil_guardado', ids);
-      setMeEncantaIds(new Set((favs ?? []).map((f: any) => f.perfil_guardado)));
-    }
+    const favs = ((resFavoritos as any).data ?? []) as { perfil_guardado: string }[];
+    setMeEncantaIds(new Set(favs.map((f) => f.perfil_guardado)));
 
     const conFoto = (data ?? []).map((p: any) => {
       const urls = ((p.fotos ?? []) as string[])
@@ -358,7 +362,7 @@ function ExplorarCliente() {
 
     setPerfiles(ordenados);
     setCargando(false);
-  }, []);
+  }, [miId]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
@@ -425,8 +429,8 @@ function ExplorarCliente() {
   /** Da o quita el "me encanta". Se pinta al instante y se revierte si el servidor falla. */
   async function toggleMeEncanta(otroId: string) {
     const supabase = createClient();
-    const { data: userData } = await supabase.auth.getUser();
-    const userId = userData.user?.id;
+    // Se usa el perfil de la sesión: ya no se espera a la red solo para saber quién eres.
+    const userId = perfil?.id;
     if (!userId) return;
 
     const yaDado = meEncantaIds.has(otroId);
@@ -611,6 +615,24 @@ function TarjetaUnica({ perfiles, indice, setIndice, meEncantaIds, onToggleMeEnc
   // Al cambiar de perfil se empieza otra vez por su primera foto.
   useEffect(() => { setFotoIdx(0); }, [p?.id]);
 
+  // Precarga: la foto siguiente de este perfil y la primera del perfil anterior y del siguiente,
+  // para que pasar de foto o de perfil sea instantáneo (el navegador las guarda en caché).
+  useEffect(() => {
+    if (!p || total === 0) return;
+    const propias = p.fotos_urls.length > 0 ? p.fotos_urls : p.foto_url ? [p.foto_url] : [];
+    const candidatas = [
+      propias[fotoIdx + 1],
+      perfiles[(actual + 1) % total]?.foto_url,
+      perfiles[(actual + total - 1) % total]?.foto_url,
+    ];
+    for (const url of candidatas) {
+      if (url) {
+        const img = new Image();
+        img.src = url;
+      }
+    }
+  }, [p, perfiles, actual, total, fotoIdx]);
+
   if (!p) return <p className="text-sm text-vela-text-faint text-center py-8">No hay perfiles disponibles por ahora.</p>;
 
   const fotos = p.fotos_urls.length > 0 ? p.fotos_urls : p.foto_url ? [p.foto_url] : [];
@@ -667,6 +689,7 @@ function TarjetaUnica({ perfiles, indice, setIndice, meEncantaIds, onToggleMeEnc
           src={fotoActual}
           alt={p.alias}
           draggable={false}
+          decoding="async"
           className="absolute inset-0 h-full w-full select-none object-cover"
           style={{ objectPosition: '50% 30%' }}
         />

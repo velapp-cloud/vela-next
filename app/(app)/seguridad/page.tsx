@@ -4,17 +4,25 @@ import { useState, useEffect, useCallback } from 'react';
 import { createClient } from '@/lib/supabase/client';
 import { useSession } from '@/lib/session/SessionProvider';
 import { ESTADO_ACTIVA } from '@/lib/citas/estados';
+import { PAISES, type Pais } from '@/lib/paises/paises';
+import { telefonoPaisValido } from '@/lib/paises/largosTelefono';
+import CampoTelefonoPais from '@/components/CampoTelefonoPais';
 
 /**
  * app/(app)/seguridad/page.tsx
  * Gestion de contactos de emergencia — se recomienda un minimo de 2,
  * con un aviso visual si hay menos (mismo criterio que en Expo).
+ * El teléfono se elige con país (El Salvador por defecto) y respeta el largo de cada país.
+ * Se guarda pais_code ('SV'), pais_dial ('+503') y el número solo con dígitos.
  * + Vista previa de la alerta que reciben los contactos
  * + Consejos antes de un encuentro
  */
 const CONTACTOS_RECOMENDADOS = 2;
 
-type Contacto = { id: string; nombre: string; telefono: string; relacion: string };
+// La tabla exige un color por contacto: se reparte de esta paleta.
+const COLORES_CONTACTO = ['#D91F3A', '#3B82F6', '#8B5CF6', '#F59E0B', '#EC4899', '#10B981'];
+
+type Contacto = { id: string; nombre: string; telefono: string; relacion: string | null; pais_dial: string | null };
 
 type CitaActiva = {
   lugar: string;
@@ -31,53 +39,46 @@ const CONSEJOS = [
 
 export default function Seguridad() {
   const { perfil } = useSession();
+  const miId = perfil?.id;
+  const miAlias = perfil?.alias ?? '';
 
   const [contactos, setContactos] = useState<Contacto[]>([]);
   const [cargando, setCargando] = useState(true);
   const [mostrarForm, setMostrarForm] = useState(false);
   const [nombre, setNombre] = useState('');
+  const [pais, setPais] = useState<Pais>(PAISES[0]);
   const [telefono, setTelefono] = useState('');
   const [relacion, setRelacion] = useState('');
   const [guardando, setGuardando] = useState(false);
+  const [errorForm, setErrorForm] = useState('');
 
-  const [miAlias, setMiAlias] = useState('');
   const [citaActiva, setCitaActiva] = useState<CitaActiva | null>(null);
 
   const cargar = useCallback(async () => {
+    if (!miId) return;
     setCargando(true);
     const supabase = createClient();
-    const { data: userData } = await supabase.auth.getUser();
-    const userId = userData.user?.id;
-    if (!userId) { setCargando(false); return; }
 
     const { data } = await supabase
       .from('contactos_emergencia')
-      .select('id, nombre, telefono, relacion')
-      .eq('usuario_id', userId)
+      .select('id, nombre, telefono, relacion, pais_dial')
+      .eq('usuario_id', miId)
       .order('creado_en', { ascending: true });
 
-    setContactos(data ?? []);
-
-    // Mi alias (para la vista previa de la alerta)
-    const { data: yo } = await supabase
-      .from('perfiles_publicos')
-      .select('alias')
-      .eq('id', userId)
-      .maybeSingle();
-    setMiAlias(yo?.alias ?? '');
+    setContactos((data ?? []) as Contacto[]);
 
     // Cita activa (si existe) para mostrar datos reales en la vista previa
     const { data: cita } = await supabase
       .from('citas')
       .select('cliente_id, proveedora_id, lugar, hora_acordada')
-      .or(`cliente_id.eq.${userId},proveedora_id.eq.${userId}`)
+      .or(`cliente_id.eq.${miId},proveedora_id.eq.${miId}`)
       .eq('estado_manual', ESTADO_ACTIVA)
       .order('hora_acordada', { ascending: false })
       .limit(1)
       .maybeSingle();
 
     if (cita) {
-      const otraId = cita.cliente_id === userId ? cita.proveedora_id : cita.cliente_id;
+      const otraId = cita.cliente_id === miId ? cita.proveedora_id : cita.cliente_id;
       const { data: otra } = await supabase
         .from('perfiles_publicos')
         .select('alias')
@@ -93,36 +94,58 @@ export default function Seguridad() {
     }
 
     setCargando(false);
-  }, []);
+  }, [miId]);
 
   useEffect(() => { cargar(); }, [cargar]);
 
-  async function agregarContacto() {
-    if (!nombre.trim() || !telefono.trim() || guardando) return;
-    setGuardando(true);
-    const supabase = createClient();
-    const { data: userData } = await supabase.auth.getUser();
-    const userId = userData.user?.id;
-    if (!userId) { setGuardando(false); return; }
+  const telefonoOk = telefonoPaisValido(pais.codigo, telefono);
+  const puedeGuardar = nombre.trim().length >= 2 && telefonoOk && !guardando;
 
-    const { error } = await supabase.from('contactos_emergencia').insert({
-      usuario_id: userId,
-      nombre: nombre.trim(),
-      telefono: telefono.trim(),
-      relacion: relacion.trim() || null,
-    });
+  function abrirForm() {
+    setErrorForm('');
+    setMostrarForm(true);
+  }
 
-    setGuardando(false);
-    if (error) {
-      console.error('Error agregando contacto:', error);
-      return;
-    }
-
-    setNombre('');
-    setTelefono('');
-    setRelacion('');
+  function cancelarForm() {
     setMostrarForm(false);
-    cargar();
+    setErrorForm('');
+  }
+
+  async function agregarContacto() {
+    if (!puedeGuardar || !miId) return;
+    setGuardando(true);
+    setErrorForm('');
+    try {
+      const supabase = createClient();
+      const { error } = await supabase.from('contactos_emergencia').insert({
+        usuario_id: miId,
+        nombre: nombre.trim(),
+        // La columna no acepta vacío como null: sin relación se guarda texto vacío.
+        relacion: relacion.trim(),
+        pais_code: pais.codigo,
+        pais_dial: pais.dial,
+        telefono,
+        color: COLORES_CONTACTO[contactos.length % COLORES_CONTACTO.length],
+      });
+
+      if (error) {
+        console.error('Error agregando contacto:', error);
+        setErrorForm('No se pudo guardar el contacto. Intenta de nuevo.');
+        return;
+      }
+
+      setNombre('');
+      setPais(PAISES[0]);
+      setTelefono('');
+      setRelacion('');
+      setMostrarForm(false);
+      cargar();
+    } catch (err) {
+      console.error('Excepción agregando contacto:', err);
+      setErrorForm('No se pudo guardar el contacto. Revisa tu conexión e intenta de nuevo.');
+    } finally {
+      setGuardando(false);
+    }
   }
 
   async function eliminarContacto(id: string) {
@@ -168,7 +191,9 @@ export default function Seguridad() {
             <div key={c.id} className="bg-vela-surface border border-vela-line rounded-2xl p-4 flex items-center justify-between gap-3">
               <div className="min-w-0">
                 <p className="text-base font-bold text-vela-text truncate">{c.nombre}</p>
-                <p className="text-sm text-vela-text-faint">{c.telefono}{c.relacion ? ` · ${c.relacion}` : ''}</p>
+                <p className="text-sm text-vela-text-faint">
+                  {c.pais_dial ? `${c.pais_dial} ` : ''}{c.telefono}{c.relacion ? ` · ${c.relacion}` : ''}
+                </p>
               </div>
               <button
                 onClick={() => eliminarContacto(c.id)}
@@ -192,11 +217,11 @@ export default function Seguridad() {
             placeholder="Nombre completo"
             className="bg-vela-surface-2 border border-vela-line rounded-2xl px-4 h-14 text-base text-vela-text outline-none focus:border-vela-public/60"
           />
-          <input
-            value={telefono}
-            onChange={(e) => setTelefono(e.target.value)}
-            placeholder="Teléfono"
-            className="bg-vela-surface-2 border border-vela-line rounded-2xl px-4 h-14 text-base text-vela-text outline-none focus:border-vela-public/60"
+          <CampoTelefonoPais
+            pais={pais}
+            onPais={setPais}
+            telefono={telefono}
+            onTelefono={setTelefono}
           />
           <input
             value={relacion}
@@ -204,16 +229,19 @@ export default function Seguridad() {
             placeholder="Relación (opcional, ej. Hermana)"
             className="bg-vela-surface-2 border border-vela-line rounded-2xl px-4 h-14 text-base text-vela-text outline-none focus:border-vela-public/60"
           />
+
+          {errorForm !== '' && <p className="text-sm text-vela-safety">{errorForm}</p>}
+
           <div className="flex gap-3">
             <button
-              onClick={() => setMostrarForm(false)}
+              onClick={cancelarForm}
               className="flex-1 h-14 rounded-full bg-vela-surface-2 text-vela-text-faint text-base font-semibold"
             >
               Cancelar
             </button>
             <button
               onClick={agregarContacto}
-              disabled={!nombre.trim() || !telefono.trim() || guardando}
+              disabled={!puedeGuardar}
               className="flex-1 h-14 rounded-full bg-vela-public text-white text-base font-semibold flex items-center justify-center gap-2 disabled:opacity-50"
             >
               {guardando ? 'Guardando...' : (
@@ -227,7 +255,7 @@ export default function Seguridad() {
         </div>
       ) : (
         <button
-          onClick={() => setMostrarForm(true)}
+          onClick={abrirForm}
           className="w-full h-14 rounded-full border-2 border-dashed border-vela-line-strong text-vela-text-faint text-base font-semibold"
         >
           + Agregar contacto de emergencia
